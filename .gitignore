@@ -1,0 +1,16 @@
+node_modules/
+target/
+dist/
+bin/
+*.exe
+*.dll
+*.asi
+*.pdb
+*.dmp
+*.log
+*.tmp
+.env
+.env.*
+*.key
+*.pem
+update-signing.pem
