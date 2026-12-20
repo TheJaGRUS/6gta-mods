@@ -38,6 +38,7 @@ int main() {
     api.native_push64 = [](std::uint64_t value) { args.push_back(value); };
     api.native_call = call;
     shvi::api() = &api;
+    online::OwnerTickScope tick;
 
     online::WantedProtection admin(true);
     assert(admin.supported() && admin.update(true, first));

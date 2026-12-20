@@ -8,6 +8,7 @@ bin/
 *.pdb
 *.dmp
 *.log
+*.obj
 *.tmp
 .env
 .env.*

@@ -1,0 +1,10 @@
+{
+  "name": "6gta-mods",
+  "version": "0.1.0",
+  "private": true,
+  "description": "6GTA Online native mods for ScriptHook VI and VODKA",
+  "scripts": {
+    "test": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-online-native.ps1",
+    "test:native": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/test-online-native.ps1"
+  }
+}

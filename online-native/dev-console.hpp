@@ -38,7 +38,7 @@ inline std::string decode(std::string_view value) {
 inline bool argument(std::string_view text, std::uint64_t& value) {
     if (text == "true") { value = 1; return true; }
     if (text == "false") { value = 0; return true; }
-    if (text.starts_with("f:")) {
+    if (text.rfind("f:", 0) == 0) {
         const std::string number(text.substr(2));
         char* end = nullptr;
         const float parsed = std::strtof(number.c_str(), &end);
@@ -46,7 +46,7 @@ inline bool argument(std::string_view text, std::uint64_t& value) {
         value = shvi_f2u(parsed);
         return true;
     }
-    const int base = text.starts_with("0x") ? 16 : 10;
+    const int base = text.rfind("0x", 0) == 0 ? 16 : 10;
     if (base == 16) text.remove_prefix(2);
     if (text.empty()) return false;
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value, base);
@@ -54,7 +54,7 @@ inline bool argument(std::string_view text, std::uint64_t& value) {
 }
 
 inline bool parse(std::string_view uri, Request& request) {
-    if (!uri.starts_with("/call?")) return false;
+    if (uri.rfind("/call?", 0) != 0) return false;
     request = {};
     std::string args;
     for (std::string_view query = uri.substr(6); !query.empty();) {

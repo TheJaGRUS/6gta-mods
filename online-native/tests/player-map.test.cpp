@@ -69,25 +69,29 @@ int main() {
         const auto id=std::to_string(i);
         rows.push_back({id,"Player "+id,{10.f*i,3.f*i,4,0},i});
     }
-    for (unsigned i=0;i<16;++i) {
-        map.update(bridge,origin,200*i);
-        assert(worldMarkers.size()==(std::min)(255u,(i+1)*16));
+    {
+        online::OwnerTickScope tick;
+        for (unsigned i=0;i<255;++i) {
+            map.update(bridge,origin,200*i,true);
+            assert(worldMarkers.size()==i+1);
+        }
+        assert(colors.size()==9 && requests==51 && !updates && playerSprites==255);
+        assert(worldMarkers.at(1).x==-290 && worldMarkers.at(1).y==9403 && worldMarkers.at(1).z==6);
+        rows.front().pose.x=-100;
+        waypoint=true;
+        selection={-400,9403,6,0};
+        map.update(bridge,origin,51000,true);
+        assert(updates==1 && worldMarkers.at(1).x==-400 && shown=="Player 1");
+        selection.x-=20; shown.clear();
+        map.update(bridge,origin,51200,true);
+        assert(shown.empty());
+        rows.erase(rows.begin());
+        map.update(bridge,origin,51400,true);
+        assert(!worldMarkers.count(1) && worldMarkers.size()==254);
     }
-    assert(colors.size()==9 && requests==4 && !updates && playerSprites==255);
-    assert(worldMarkers.at(1).x==-290 && worldMarkers.at(1).y==9403 && worldMarkers.at(1).z==6);
-    rows.front().pose.x=-100;
-    waypoint=true;
-    selection={-400,9403,6,0};
-    map.update(bridge,origin,3200);
-    assert(updates==1 && worldMarkers.at(1).x==-400 && shown=="Player 1");
-    selection.x-=20; shown.clear();
-    map.update(bridge,origin,3400);
-    assert(shown.empty());
-    rows.erase(rows.begin());
-    map.update(bridge,origin,3600);
-    assert(!worldMarkers.count(1) && worldMarkers.size()==254);
-    owner=false;
     assert(!map.clear() && worldMarkers.size()==254);
-    owner=true;
-    assert(map.clear() && worldMarkers.empty());
+    {
+        online::OwnerTickScope tick;
+        assert(map.clear() && worldMarkers.empty());
+    }
 }
