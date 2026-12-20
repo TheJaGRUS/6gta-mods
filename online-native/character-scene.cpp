@@ -327,8 +327,7 @@ public:
             api->native_exists(shvi_engine_hash("SET_TIMECYCLE_MODIFIER_STRENGTH")) &&
             api->native_exists(shvi_engine_hash("GET_TIMECYCLE_MODIFIER_INDEX")) &&
             api->native_exists(shvi_engine_hash("CLEAR_TIMECYCLE_MODIFIER"));
-        clockSupported = api->native_exists(shvi_engine_hash("SET_CLOCK_TIME")) &&
-                         api->native_exists(shvi_engine_hash("PAUSE_CLOCK"));
+        clockSupported = api->native_exists(shvi_engine_hash("SET_CLOCK_TIME"));
     }
 
     void update(online::WorldState state) {
@@ -350,10 +349,6 @@ public:
             }
             if (applyTime) {
                 game::CLOCK::SET_CLOCK_TIME(online::worldConfig::timeHours[state.time - 1], 0, 0, false);
-                if (!clockPaused) {
-                    game::CLOCK::PAUSE_CLOCK(true, false);
-                    clockPaused = true;
-                }
                 applied.time = state.time;
                 if (changeTime) shvi::api()->log("6GTA online: server time applied");
             }
@@ -368,8 +363,6 @@ public:
 
     void release() {
         if ((!applied.time && !applied.weather) || online::owner_tick() != SHVI_OK) return;
-        if (applied.time && clockPaused) game::CLOCK::PAUSE_CLOCK(false, false);
-        clockPaused = false;
         syncSnow(online::worldConfig::Effect::normal);
         if (applied.weather && weatherHold) game::MISC::_SET_WEATHER_TYPE_FROZEN(false);
         const auto* api = shvi::api();
@@ -447,7 +440,7 @@ private:
     std::uintptr_t snowAddress{};
     float oldSnow{};
     int snowModifier{-1};
-    bool weatherSupported{}, weatherHold{}, clockSupported{}, clockPaused{}, snowParticles{}, snowProbed{}, snowApplied{};
+    bool weatherSupported{}, weatherHold{}, clockSupported{}, snowParticles{}, snowProbed{}, snowApplied{};
 };
 
 bool readWorldOrigin(game::Vec3& origin) {
@@ -576,9 +569,15 @@ bool spawnPlayer(shvi_entity_ref player, const game::Vec3& origin, const online:
     const bool scene = canLoad && game::STREAMING::NEW_LOAD_SCENE_START_SPHERE(target, 80.f, 0);
     if (remote) api->log("6GTA online world: streaming the server spawn before moving the avatar");
     const auto started = GetTickCount64();
+    char ownerDiagnostic[96]{};
+    std::snprintf(ownerDiagnostic, sizeof(ownerDiagnostic),
+                  "6GTA online world: spawn owner_tick=%d before the initial move", online::owner_tick());
+    api->log(ownerDiagnostic);
     auto nextRequest = started;
     auto nextMove = started;
-    while (GetTickCount64() < started + loadTimeout && !api->is_blocked() && bridge.poll() && canMove()) {
+    for (;;) {
+        online::OwnerTickScope ownerTickScope;
+        if (!(GetTickCount64() < started + loadTimeout && !api->is_blocked() && bridge.poll() && canMove())) break;
         online::Snapshot snapshot;
         bridge.readSnapshot(snapshot, world);
         if (driving && has("DISABLE_CONTROL_ACTION")) online::SessionPanel::suppressGameplayInput(true);
@@ -628,17 +627,18 @@ bool spawnPlayer(shvi_entity_ref player, const game::Vec3& origin, const online:
                 game::ENTITY::FREEZE_ENTITY_POSITION(entity, true);
                 frozen = true;
             }
-            game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(entity, target, false, false, false, 0.f);
+            game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(entity, target, true, false, false, 0.f);
             game::ENTITY::SET_ENTITY_HEADING(entity, spawn.heading * online::radiansPerDegree);
             positioned = true;
             nextMove = now + 850;
         }
         api->script_wait(0);
     }
+    online::OwnerTickScope cleanupOwnerTickScope;
     if (!api->is_blocked()) {
         if (frozen && game::ENTITY::DOES_ENTITY_EXIST(entity)) {
             if (groundSpawn && !loaded && canMove()) {
-                game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(entity, current, false, false, false, 0.f);
+                game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(entity, current, true, false, false, 0.f);
                 game::ENTITY::SET_ENTITY_HEADING(entity, originalHeading);
             }
             if (driving && canMove()) game::ENTITY::SET_ENTITY_VELOCITY(vehicle, {});
@@ -660,7 +660,9 @@ bool spawnPlayer(shvi_entity_ref player, const game::Vec3& origin, const online:
         loaded = false;
         const auto settleUntil = GetTickCount64() + 2500;
         int stable = 0;
-        while (GetTickCount64() < settleUntil && !api->is_blocked() && bridge.poll() && canMove()) {
+        for (;;) {
+            online::OwnerTickScope ownerTickScope;
+            if (!(GetTickCount64() < settleUntil && !api->is_blocked() && bridge.poll() && canMove())) break;
             if (online::owner_tick() == SHVI_OK) {
                 const auto at = game::ENTITY::GET_ENTITY_COORDS(entity, true);
                 if (nearTarget(at) && std::abs(at.z - grounded.z) <= .8f &&
@@ -680,6 +682,7 @@ bool spawnPlayer(shvi_entity_ref player, const game::Vec3& origin, const online:
             api->log(diagnostic);
         }
     }
+    online::OwnerTickScope streamCleanupOwnerTickScope;
     if (!api->is_blocked()) {
         if (scene) game::STREAMING::NEW_LOAD_SCENE_STOP();
         if (focus) game::STREAMING::CLEAR_FOCUS();
@@ -709,8 +712,10 @@ bool spawnThroughPlayerTeleport(shvi_entity_ref player, const game::Vec3& origin
     api->log("6GTA online world: engine player teleport started");
     game::PLAYER::START_PLAYER_TELEPORT(game::PLAYER::GET_PLAYER_INDEX(), target,
         spawn.heading * online::radiansPerDegree, true, true, true, false, false, true);
-    while (GetTickCount64() < deadline && !api->is_blocked() && bridge.poll() &&
-           samePlayer(player, game::PLAYER::PLAYER_PED_ID()) && game::ENTITY::DOES_ENTITY_EXIST(player)) {
+    for (;;) {
+        online::OwnerTickScope ownerTickScope;
+        if (!(GetTickCount64() < deadline && !api->is_blocked() && bridge.poll() &&
+              samePlayer(player, game::PLAYER::PLAYER_PED_ID()) && game::ENTITY::DOES_ENTITY_EXIST(player))) break;
         online::Snapshot snapshot;
         bridge.readSnapshot(snapshot);
         const auto actual = worldPose(player, origin);
@@ -727,6 +732,7 @@ bool spawnThroughPlayerTeleport(shvi_entity_ref player, const game::Vec3& origin
         } else stableSince = 0;
         api->script_wait(0);
     }
+    online::OwnerTickScope cleanupOwnerTickScope;
     if (!api->is_blocked() && game::PLAYER::IS_PLAYER_TELEPORT_ACTIVE()) game::PLAYER::STOP_PLAYER_TELEPORT();
     api->log("6GTA online world: engine player teleport did not reach the server spawn");
     return false;
@@ -734,6 +740,7 @@ bool spawnThroughPlayerTeleport(shvi_entity_ref player, const game::Vec3& origin
 
 bool enterOnlineWorld(shvi_entity_ref player, const game::Vec3& origin, const online::Pose& spawn,
                       online::LocalBridge& bridge) {
+    online::OwnerTickScope ownerTickScope;
     if (enabled(L"SIXGTA_BRIDGE_RESUME_SPAWN")) {
         const auto initial = worldPose(player, origin);
         const auto distance = std::hypot(initial.x - spawn.x, initial.y - spawn.y);
@@ -745,11 +752,13 @@ bool enterOnlineWorld(shvi_entity_ref player, const game::Vec3& origin, const on
     }
     const bool groundSpawn = enabled(L"SIXGTA_BRIDGE_GROUND_SPAWN");
     if (groundSpawn && spawnThroughPlayerTeleport(player, origin, spawn, bridge)) {
+        online::OwnerTickScope confirmationOwnerTickScope;
         const auto resting = worldPose(player, origin);
         return bridge.spawned(online::readAppearance(player), &resting);
     }
     constexpr std::uint64_t initialWorldLoadTimeout = 56'000;
     if (!spawnPlayer(player, origin, spawn, bridge, groundSpawn, 2.5f, nullptr, initialWorldLoadTimeout, {}, false, true)) return false;
+    online::OwnerTickScope confirmationOwnerTickScope;
     const auto resting = worldPose(player, origin);
     return bridge.spawned(online::readAppearance(player), groundSpawn ? &resting : nullptr);
 }
@@ -979,7 +988,7 @@ public:
             !game::ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(next)) {
             if (now < nextPlacement) return false;
             game::STREAMING::REQUEST_COLLISION_AT_COORD(position);
-            game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(next, position, false, false, false, 0.f);
+            game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(next, position, true, false, false, 0.f);
             nextPlacement = now + 250;
             return false;
         }
@@ -1031,7 +1040,7 @@ private:
         const auto before = game::ENTITY::GET_ENTITY_COORDS(originalPed, true);
         if (std::hypot(parked.x - before.x, parked.y - before.y, parked.z - before.z) > 5.f &&
             online::owner_tick() == SHVI_OK) {
-            game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(originalPed, parked, false, false, false, 0.f);
+            game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(originalPed, parked, true, false, false, 0.f);
         }
     }
 
@@ -1064,7 +1073,7 @@ private:
         setParked(ped, true);
         auto parked = game::ENTITY::GET_ENTITY_COORDS(ped, true);
         parked.z -= 25.f;
-        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(ped, parked, false, false, false, 0.f);
+        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(ped, parked, true, false, false, 0.f);
         for (auto it = retainedPreviews.begin(); it != retainedPreviews.end();) {
             if ((it->appearance.model == model && it->appearance.outfit == outfit) || !hasPed(it->ped)) {
                 if (hasPed(it->ped) && !samePlayer(it->ped, ped)) remote.deleteSkin(it->ped);
@@ -1091,7 +1100,7 @@ private:
             player = skinTarget;
             remote.setLocal(player);
             setParked(player, false);
-            game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(player, position, false, false, false, 0.f);
+            game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(player, position, true, false, false, 0.f);
             game::ENTITY::SET_ENTITY_HEADING(player, heading);
             if (previewRollback) {
                 activeOutfit = previewOriginOutfit;
@@ -1171,7 +1180,7 @@ private:
         }
         capturePosition(player);
         game::ENTITY::SET_ENTITY_VISIBLE(target, false);
-        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(target, position, false, false, false, 0.f);
+        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(target, position, true, false, false, 0.f);
         game::ENTITY::SET_ENTITY_HEADING(target, heading);
         skinTarget = target;
         shvi::invoke<std::uint64_t>(controlTransferNative(), game::PLAYER::GET_PLAYER_INDEX(),
@@ -1317,6 +1326,8 @@ void reportMovement(shvi_entity_ref player, const game::Vec3& origin, online::Lo
     const bool staminaControl = allowAdmin && api->native_exists(shvi_engine_hash("_RESTORE_PED_STAMINA")) &&
         api->native_exists(shvi_engine_hash("_GET_PED_MAX_STAMINA"));
     AvatarSwitch avatar;
+    online::Appearance requestedSkin{};
+    bool requestedSkinPending{};
     const bool avatarAuthorized = allowAdmin && enabled(L"SIXGTA_BRIDGE_AVATAR");
     const bool allowSkins = avatarAuthorized && renderPeers && AvatarSwitch::skinsSupported();
     const bool allowAvatar = avatarAuthorized && (allowSkins || avatar.supported());
@@ -1418,6 +1429,22 @@ void reportMovement(shvi_entity_ref player, const game::Vec3& origin, online::Lo
         }
         const auto activePlayer=game::PLAYER::PLAYER_PED_ID();
         bool current = samePlayer(player,activePlayer) && game::ENTITY::DOES_ENTITY_EXIST(player);
+        if (current && allowSkins) {
+            online::Appearance request{};
+            if (bridge.consumeSkinRequest(request)) {
+                requestedSkin = request;
+                requestedSkinPending = true;
+            }
+            if (requestedSkinPending) {
+                if (requestedSkin.model == 0x6B13B6B43F959856ull) avatar.start(online::AdminPanel::Action::lucia,player,admin);
+                else if (requestedSkin.model == 0xFBF1DAE41545B75Dull) avatar.start(online::AdminPanel::Action::jason,player,admin);
+                else avatar.chooseSkin(requestedSkin.model,requestedSkin.outfit,true,player,origin,admin,bridge,remote);
+                const auto applied = avatar.committedAppearance(player);
+                if (!avatar.waiting() && applied.model == requestedSkin.model && applied.outfit == requestedSkin.outfit) {
+                    requestedSkinPending = false;
+                }
+            }
+        }
         if (!current && !avatar.waiting() && remote.awaitingPvpRespawn(bridge,sessionEvents.self)) {
             if (!(activePlayer.lo || activePlayer.hi) || !game::ENTITY::DOES_ENTITY_EXIST(activePlayer)) {
                 api->script_wait(0);
@@ -1804,7 +1831,7 @@ void stageCharacter(void*) {
             if (!api->is_blocked() && samePlayer(player, game::PLAYER::PLAYER_PED_ID()) &&
                 game::ENTITY::DOES_ENTITY_EXIST(player)) {
                 game::STREAMING::REQUEST_COLLISION_AT_COORD(position);
-                game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(player, position, false, false, false, 0.f);
+                game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(player, position, true, false, false, 0.f);
             }
             bridgeOpen = false;
             feedback = "Точка появления недоступна";

@@ -17,8 +17,11 @@ namespace online {
 inline thread_local bool owner_tick_active = false;
 
 struct OwnerTickScope {
-    OwnerTickScope() { owner_tick_active = true; }
-    ~OwnerTickScope() { owner_tick_active = false; }
+    OwnerTickScope() : previous(owner_tick_active) { owner_tick_active = true; }
+    ~OwnerTickScope() { owner_tick_active = previous; }
+
+private:
+    bool previous;
 };
 
 inline int owner_tick() {

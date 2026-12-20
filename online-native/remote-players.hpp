@@ -9,6 +9,7 @@
 
 #include <shvi/natives_full.hpp>
 #include <unordered_map>
+#include <memory>
 
 namespace online {
 struct WorldIdLabel;
@@ -64,6 +65,7 @@ private:
         shvi_entity_ref entity{};
         shvi::nativedb::Vec3 previousTarget{}, movementStart{}, movementTarget{};
         std::uint64_t task{}, pin{}, retryAt{}, observeAfter{}, movementProbeUntil{}, nextTransform{};
+        unsigned creationAttempts{};
         std::uint64_t outfitTask{}, outfitPin{}, outfitDeadline{}, nextOutfitRetry{};
         std::uint32_t loadingOutfit{};
         std::uint64_t spawnDeadline{};
@@ -88,6 +90,7 @@ private:
         std::uint64_t healthRevision{}, nextHealthCheck{}, deathObserved{};
         std::uint64_t nextDistantTick{};
         shvi_entity_ref ambientOriginal{};
+        std::unique_ptr<Actor> trafficDriver;
         WalkerTrail walkerTrail;
         WalkerSteering walkerSteering;
         GroundTravel groundTravel;
@@ -114,6 +117,8 @@ private:
     void remove(Actor& actor);
     void updatePopulation(Actor& actor, LocalBridge& bridge, int* crowdBudget = nullptr);
     void updateTraffic(Actor& actor, LocalBridge& bridge);
+    void updateServerTraffic(Actor& actor, LocalBridge& bridge);
+    bool updateAmbientDriver(Actor& actor);
     bool canRequestTraffic(const Actor& actor) const;
     bool updateVehicleSeats(Actor& actor, LocalBridge& bridge, std::uint64_t now);
     void reportTraffic(LocalBridge& bridge);
@@ -189,6 +194,8 @@ private:
     std::uint64_t nextAmbientScan{}, nextAmbientReady{};
     bool canReportTraffic{}, reportedTraffic{}, sharedTraffic{}, canAnimateTraffic{};
     bool canReadFrozen{}, canProjectTraffic{};
+    bool canDriveAmbient{};
+    bool trafficSimulationClaimed{};
     std::uint64_t nextTrafficReport{};
     bool canMelee{}, canFall{}, canPvp{}, canReadKiller{}, immuneReported{};
     PlayerLife life;

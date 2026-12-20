@@ -29,6 +29,7 @@ constexpr auto equipOutfit = shvi::sdk::EngineHash("_0x33E80177B03DA5B6");
 constexpr auto releaseOutfit = shvi::sdk::EngineHash("_0x73D9CF64D8561193");
 constexpr std::uint32_t createVehicle = 0xFFFFFF01; // SHVI vehicle wrapper on the supported build.
 constexpr std::uint64_t maverick = 0x7261F9EAA39B720E;
+constexpr std::uint64_t ambientDriverModel = 0xcca00a502d233f2eULL;
 constexpr std::uintptr_t entityTaskResult = 0x28;
 constexpr float worldNameHeightAboveOrigin = 1.2f;
 
@@ -183,6 +184,13 @@ shvi_entity_ref resultOf(std::uint64_t task) {
     if (!ReadProcessMemory(GetCurrentProcess(), address, &result, sizeof(result), nullptr)) return {};
     return result;
 }
+
+bool failedAtOnce(std::uint64_t task) {
+    std::array<std::uint64_t,4> cells{};
+    if (!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(task),cells.data(),sizeof(cells),nullptr)) return false;
+    const auto result = resultOf(task);
+    return ((cells[2] >> 16) & 0xFF) == 5 && !(result.lo || result.hi);
+}
 }
 
 bool RemotePlayers::supported() {
@@ -261,7 +269,9 @@ RemotePlayers::RemotePlayers(shvi_entity_ref player, game::Vec3 anchor)
     : actors(standardActorCapacity + crowdCapacity), local(player), origin(anchor) {
     const auto* api = shvi::api();
     const auto has = [api](const char* name) { return api->native_exists(shvi_engine_hash(name)) != 0; };
-    canDrawBotNames = has("UI_DRAW_TEXT") && has("GET_FINAL_RENDERED_CAM_COORD") &&
+    wchar_t headless[2]{};
+    const bool presented = GetEnvironmentVariableW(L"LARP_HEADLESS",headless,2) != 1 || headless[0] != L'1';
+    canDrawBotNames = presented && has("UI_DRAW_TEXT") && has("GET_FINAL_RENDERED_CAM_COORD") &&
         has("GET_SCREEN_COORD_FROM_WORLD_COORD");
     canCheckOcclusion = has("IS_ENTITY_OCCLUDED");
     canReadAimTarget = has("GET_ENTITY_PLAYER_IS_FREE_AIMING_AT") && has("GET_PLAYER_INDEX");
@@ -304,7 +314,7 @@ RemotePlayers::RemotePlayers(shvi_entity_ref player, game::Vec3 anchor)
         has("SET_ENTITY_HAS_GRAVITY");
     canReadBirdWaterHeight = canFlyPeds && has("GET_WATER_HEIGHT_NO_WAVES");
     canReadFrozen = has("_IS_ENTITY_FROZEN");
-    canProjectTraffic = has("GET_FINAL_RENDERED_CAM_COORD") && has("GET_SCREEN_COORD_FROM_WORLD_COORD");
+    canProjectTraffic = presented && has("GET_FINAL_RENDERED_CAM_COORD") && has("GET_SCREEN_COORD_FROM_WORLD_COORD");
     ambientSupported = sharedTraffic && canReportTraffic && SHVI_API_HAS(api, world_get_all) && api->world_get_all &&
         GetEnvironmentVariableW(L"SIXGTA_BRIDGE_AMBIENT", traffic, 2) == 1 && traffic[0] == L'1' &&
         has("IS_ENTITY_A_MISSION_ENTITY") && has("IS_PED_A_PLAYER") && has("IS_ENTITY_VISIBLE") &&
@@ -312,6 +322,8 @@ RemotePlayers::RemotePlayers(shvi_entity_ref player, game::Vec3 anchor)
     pedsSupported = ambientSupported && GetEnvironmentVariableW(L"SIXGTA_BRIDGE_PEDS", traffic, 2) == 1 &&
         traffic[0] == L'1' && has("TASK_WANDER_STANDARD") && has("CLEAR_PED_TASKS") &&
         has("IS_PED_IN_ANY_VEHICLE") && has("IS_ENTITY_DEAD") && has("SET_ENTITY_HEALTH") && has("GET_ENTITY_MODEL");
+    canDriveAmbient = ambientSupported && has("TASK_VEHICLE_DRIVE_WANDER") && has("CLEAR_PED_TASKS") &&
+        has("SET_VEHICLE_FORWARD_SPEED");
     canMelee = has("IS_PED_IN_MELEE_COMBAT") && has("GET_MELEE_TARGET_FOR_PED") &&
         has("HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY") && has("CLEAR_ENTITY_LAST_DAMAGE_ENTITY") &&
         has("APPLY_DAMAGE_TO_PED") && has("IS_PED_IN_ANY_VEHICLE") && has("IS_ENTITY_DEAD");
@@ -448,6 +460,11 @@ void RemotePlayers::request(Actor& actor, float spawnRadius) {
     const auto at = coordinates(actor.target);
     const auto here = game::ENTITY::GET_ENTITY_COORDS(local, true);
     if (distance(at, here) > spawnRadius) return;
+    if (actor.creationAttempts >= 30) {
+        actor.creationAttempts = 0;
+        actor.retryAt = now + 3000;
+        return;
+    }
     const auto* api = shvi::api();
     if (online::owner_tick() != SHVI_OK) return;
     actor.retryAt = now + 500;
@@ -476,11 +493,21 @@ void RemotePlayers::request(Actor& actor, float spawnRadius) {
         args[10] = 1;
     }
     std::uint64_t task{};
-    if (api->script_function_call(nativeScript, actor.vehicle() ? createVehicle : createPed,
-                                  args, 13, &task, 1) == SHVI_OK &&
-        task && api->script_object_pin(task, &actor.pin) == SHVI_OK) {
+    const int rc = api->script_function_call(nativeScript, actor.vehicle() ? createVehicle : createPed,
+                                             args, 13, &task, 1);
+    if (rc == SHVI_OK && task && failedAtOnce(task)) {
+        ++actor.creationAttempts;
+        actor.retryAt = now + 100;
+        return;
+    }
+    if (rc == SHVI_OK && task && api->script_object_pin(task, &actor.pin) == SHVI_OK) {
         actor.task = task;
         actor.retryAt = now + 3000;
+        return;
+    }
+    if (rc == SHVI_E_NOT_READY) {
+        ++actor.creationAttempts;
+        actor.retryAt = now + 100;
     }
 }
 
@@ -564,17 +591,18 @@ void RemotePlayers::update(LocalBridge& bridge) {
             return (actor.populationKind == 1 || actor.populationKind == 2) && !actor.vehicle() && actor.present && actor.grounded;
         });
     const auto has = [api](const char* name) { return api->native_exists(shvi_engine_hash(name)) != 0; };
-    if (managedPopulation || bridge.backgroundPedsDisabled()) {
+    if (managedPopulation || bridge.backgroundPedsDisabled() || bridge.serverWorld()) {
         if (has("SET_PED_DENSITY_MULTIPLIER_THIS_FRAME")) game::PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
         if (has("SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME")) game::PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
         if (has("_SET_AMBIENT_PED_DENSITY_MULTIPLIER_THIS_FRAME")) game::PED::_SET_AMBIENT_PED_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
     }
-    if (managedPopulation || bridge.backgroundTrafficDisabled()) {
+    if (managedPopulation || bridge.backgroundTrafficDisabled() || bridge.serverWorld()) {
         if (has("SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME")) game::VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
         if (has("SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME")) game::VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
         if (has("SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME")) game::VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(0.f);
     }
     int crowdBudget = -1;
+    trafficSimulationClaimed = false;
     for (auto& actor : actors) {
         if (actor.id.empty()) continue;
         if (actor.populationKind == crowdKind) {
@@ -798,7 +826,7 @@ void RemotePlayers::update(LocalBridge& bridge) {
                         correction = {current.x+(target.x-current.x)*.55f,current.y+(target.y-current.y)*.55f,
                                       current.z+(target.z-current.z)*.55f,0.f};
                     }
-                    game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity, correction, false, false, false, 0.f);
+                    game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity, correction, true, false, false, 0.f);
                 }
                 if (actor.bot && !actor.grounded && api->native_exists(shvi_engine_hash("FREEZE_ENTITY_POSITION")) &&
                     distance(target, game::ENTITY::GET_ENTITY_COORDS(actor.entity, true)) <= .08f) {
@@ -1031,7 +1059,7 @@ void RemotePlayers::updatePopulation(Actor& actor, LocalBridge& bridge, int* cro
         target.x = current.x + (target.x - current.x) * .5f;
         target.y = current.y + (target.y - current.y) * .5f;
         target.z = current.z + (target.z - current.z) * .5f;
-        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity, target, false, false, false, 0.f);
+        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity, target, true, false, false, 0.f);
     }
     game::ENTITY::SET_ENTITY_HEADING(actor.entity, actor.target.heading * radiansPerDegree);
     actor.nextTransform = now + 35;
@@ -1076,7 +1104,7 @@ void RemotePlayers::updateWalker(Actor& actor, std::uint64_t now, bool sampleTer
     const Pose current{at.x-origin.x, at.y-origin.y, at.z-origin.z, 0.f};
     if (!sampleTerrain && actor.groundConfirmedUntil &&
             belowConfirmedFloor(current, actor.target, actor.confirmedGroundAt, actor.groundRootHeight)) {
-        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity, coordinates(actor.target), false, false, false, 0.f);
+        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity, coordinates(actor.target), true, false, false, 0.f);
         actor.walkerSteering = {};
         return;
     }
@@ -1084,7 +1112,7 @@ void RemotePlayers::updateWalker(Actor& actor, std::uint64_t now, bool sampleTer
     const float dt = actor.lastWalkerFrame ? std::min(.1f,static_cast<float>(now-actor.lastWalkerFrame)*.001f) : 0.f;
     actor.lastWalkerFrame = now;
     if (command.action == WalkerAction::warp) {
-        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity,coordinates(command.goal),false,false,false,0.f);
+        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity,coordinates(command.goal),true,false,false,0.f);
         game::ENTITY::SET_ENTITY_HEADING(actor.entity,command.goal.heading*radiansPerDegree);
         return;
     }
@@ -1160,10 +1188,11 @@ void RemotePlayers::reportTraffic(LocalBridge& bridge) {
         else ++item;
     }
     const auto vehicle = game::PED::GET_VEHICLE_PED_IS_USING(local, false);
+    const auto networkVehicle = std::find_if(actors.begin(),actors.end(),[&](const Actor& actor) {
+        return actor.vehicle() && same(actor.entity,vehicle);
+    });
     const bool ownsVehicle = valid(vehicle) && same(game::VEHICLE::GET_PED_IN_VEHICLE_SEAT(vehicle, -1), local) &&
-        std::none_of(actors.begin(), actors.end(), [&](const Actor& actor) {
-            return actor.vehicle() && same(actor.entity, vehicle);
-        });
+        (networkVehicle == actors.end() || (networkVehicle->populationKind == 6 && bridge.serverWorld()));
     if (!ownsVehicle) {
         if (reportedTraffic && bridge.drivenVehicle(0)) reportedTraffic = false;
         return;
@@ -1185,7 +1214,8 @@ void RemotePlayers::reportTraffic(LocalBridge& bridge) {
         const auto ambient = std::find_if(ambientSources.begin(), ambientSources.end(), [&](const AmbientSource& source) {
             return same(source.entity, vehicle);
         });
-        auto id = ambient == ambientSources.end() ? entityId() : ambient->id;
+        auto id = networkVehicle != actors.end() && networkVehicle->populationKind == 6 && bridge.serverWorld()
+            ? networkVehicle->id : ambient == ambientSources.end() ? entityId() : ambient->id;
         if (id.empty()) return;
         pending = pendingVehicles.emplace(std::move(id), PendingVehicle{vehicle, now + 3000}).first;
     }
@@ -1281,7 +1311,7 @@ void RemotePlayers::updateAmbient(LocalBridge& bridge, game::Vec3 here) {
         const auto zone = std::find_if(cells.begin(), cells.end(), [&](const AmbientCell& cell) {
             return cell.x == std::floor(x / 250.f) && cell.y == std::floor(y / 250.f);
         });
-        if (!disabled && zone == cells.end()) continue;
+        if (!disabled && !bridge.serverWorld() && zone == cells.end()) continue;
         const auto driver = game::VEHICLE::GET_PED_IN_VEHICLE_SEAT(vehicle, -1);
         if (valid(driver) && (same(driver, local) || game::PED::IS_PED_A_PLAYER(driver) ||
             game::ENTITY::IS_ENTITY_A_MISSION_ENTITY(driver))) continue;
@@ -1297,7 +1327,7 @@ void RemotePlayers::updateAmbient(LocalBridge& bridge, game::Vec3 here) {
             passengers.push_back(ped);
         }
         if (preserve) continue;
-        if (disabled || !zone->owner) {
+        if (disabled || bridge.serverWorld() || !zone->owner) {
             suppress.push_back(vehicle);
             if (valid(driver)) suppress.push_back(driver);
             suppress.insert(suppress.end(), passengers.begin(), passengers.end());
@@ -1395,6 +1425,10 @@ void RemotePlayers::scanPeds(LocalBridge& bridge, game::Vec3 here) {
         if (distance(here, game::ENTITY::GET_ENTITY_COORDS(ped, true)) <= seedRadius) unmanaged.push_back(ped);
     }
     if (disabled) {
+        updateHidden(hiddenPeds, unmanaged, true);
+        return;
+    }
+    if (bridge.serverWorld()) {
         updateHidden(hiddenPeds, unmanaged, true);
         return;
     }
@@ -1543,7 +1577,7 @@ void RemotePlayers::updateSharedPed(Actor& actor, LocalBridge& bridge) {
             const float blend = distance(at,target) > 15.f ? 1.f : .35f;
             const game::Vec3 corrected{at.x+(target.x-at.x)*blend, at.y+(target.y-at.y)*blend,
                 at.z+(target.z-at.z)*blend, 0.f};
-            game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity,corrected,false,false,false,0.f);
+            game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity,corrected,true,false,false,0.f);
         }
         if (now >= actor.nextFlightTask) {
             actor.nextFlightTask = now + (owner ? 1500 : 650);
@@ -1571,7 +1605,7 @@ void RemotePlayers::updateSharedPed(Actor& actor, LocalBridge& bridge) {
             {at.x-origin.x, at.y-origin.y, at.z-origin.z, std::fmod(std::fmod(h,360.f)+360.f,360.f)});
     } else {
         const auto target = coordinates(actor.target);
-        if (distance(at,target) > 1.f) game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity,target,false,false,false,0.f);
+        if (distance(at,target) > 1.f) game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity,target,true,false,false,0.f);
     }
 }
 
@@ -1588,6 +1622,92 @@ bool RemotePlayers::canRequestTraffic(const Actor& actor) const {
     float x{}, y{};
     if (!game::GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD(target, shvi_p2u(&x), shvi_p2u(&y))) return true;
     return x < -.08f || x > 1.08f || y < -.10f || y > 1.10f;
+}
+
+bool RemotePlayers::updateAmbientDriver(Actor& actor) {
+    if (!canDriveAmbient) return false;
+    if (!actor.trafficDriver) {
+        actor.trafficDriver = std::make_unique<Actor>();
+        actor.trafficDriver->appearance = {ambientDriverModel,0};
+        actor.trafficDriver->populationKind = 7;
+        actor.trafficDriver->present = true;
+    }
+    auto& driver = *actor.trafficDriver;
+    driver.target = actor.target;
+    if (driver.task && !finishCreation(driver)) return false;
+    if (!valid(driver.entity)) {
+        request(driver,150.f);
+        return false;
+    }
+    if (!claimMissionEntity(driver.entity)) return false;
+    game::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(driver.entity,true);
+    if (!same(game::VEHICLE::GET_PED_IN_VEHICLE_SEAT(actor.entity,-1),driver.entity)) {
+        game::PED::SET_PED_INTO_VEHICLE(driver.entity,actor.entity,-1);
+    }
+    return same(game::VEHICLE::GET_PED_IN_VEHICLE_SEAT(actor.entity,-1),driver.entity);
+}
+
+void RemotePlayers::updateServerTraffic(Actor& actor, LocalBridge& bridge) {
+    const auto now = GetTickCount64();
+    if (same(game::VEHICLE::GET_PED_IN_VEHICLE_SEAT(actor.entity,-1),local)) {
+        if (actor.trafficDriver) {
+            remove(*actor.trafficDriver);
+            if (actor.trafficDriver->pin || valid(actor.trafficDriver->entity)) return;
+            actor.trafficDriver.reset();
+        }
+        actor.localDriving = false;
+        game::ENTITY::FREEZE_ENTITY_POSITION(actor.entity,false);
+        return;
+    }
+    const bool elected = actor.seats[0] == "self" && !trafficSimulationClaimed;
+    if (elected) trafficSimulationClaimed = true;
+    const bool driverReady = elected && updateAmbientDriver(actor);
+    const bool owner = actor.seats[0] == "self" && driverReady;
+    if (owner) {
+        if (!actor.localDriving) {
+            game::ENTITY::FREEZE_ENTITY_POSITION(actor.entity,false);
+            game::ENTITY::SET_ENTITY_COLLISION(actor.entity,true,true,false);
+            char diagnostic[160];
+            std::snprintf(diagnostic,sizeof(diagnostic),"6GTA online: ambient vehicle %s simulation started with driver %llx:%llx",
+                actor.id.c_str(),static_cast<unsigned long long>(actor.trafficDriver->entity.lo),
+                static_cast<unsigned long long>(actor.trafficDriver->entity.hi));
+            shvi::api()->log(diagnostic);
+            game::TASK::TASK_VEHICLE_DRIVE_WANDER(actor.trafficDriver->entity,actor.entity,12.f,786603,false);
+            actor.localDriving = true;
+        }
+        if (now >= actor.nextDriveReport) {
+            game::VEHICLE::SET_VEHICLE_FORWARD_SPEED(actor.entity,8.f,false);
+            const auto at = game::ENTITY::GET_ENTITY_COORDS(actor.entity,true);
+            const auto heading = game::ENTITY::GET_ENTITY_HEADING(actor.entity)/radiansPerDegree;
+            bridge.ambientPose(actor.id,actor.appearance.model,{at.x-origin.x,at.y-origin.y,at.z-origin.z,
+                std::fmod(std::fmod(heading,360.f)+360.f,360.f)});
+            actor.nextDriveReport = now+100;
+        }
+        return;
+    }
+    if (actor.localDriving) {
+        if (valid(actor.trafficDriver->entity)) {
+            game::TASK::CLEAR_PED_TASKS(actor.trafficDriver->entity,true,true);
+            game::PED::SET_PED_INTO_VEHICLE(actor.trafficDriver->entity,actor.entity,-1);
+        }
+        actor.localDriving = false;
+    }
+    game::ENTITY::FREEZE_ENTITY_POSITION(actor.entity,true);
+    if (now < actor.nextTransform) return;
+    auto target = coordinates(actor.target);
+    const auto current = game::ENTITY::GET_ENTITY_COORDS(actor.entity,true);
+    const float delta = distance(current,target);
+    if (delta > .02f) {
+        if (delta < 10.f) {
+            target.x = current.x+(target.x-current.x)*.5f;
+            target.y = current.y+(target.y-current.y)*.5f;
+            target.z = current.z+(target.z-current.z)*.5f;
+        }
+        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity,target,true,false,false,0.f);
+    }
+    game::ENTITY::SET_ENTITY_HEADING(actor.entity,actor.target.heading*radiansPerDegree);
+    game::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(actor.entity,true,0,false);
+    actor.nextTransform = now+35;
 }
 
 void RemotePlayers::updateTraffic(Actor& actor, LocalBridge& bridge) {
@@ -1629,22 +1749,28 @@ void RemotePlayers::updateTraffic(Actor& actor, LocalBridge& bridge) {
     }
     if (now < actor.nextTransform || online::owner_tick() != SHVI_OK) return;
     const bool managed = actor.populationKind == 5;
+    const bool serverAmbient = actor.populationKind == 6 && bridge.serverWorld();
     if (!actor.grounded) {
         const bool localOccupant = managed && game::PED::IS_PED_IN_VEHICLE(local, actor.entity, false, false, false);
         if (!localOccupant) {
             const auto at = game::ENTITY::GET_ENTITY_COORDS(actor.entity, true);
             if (distance(at, targetPosition) > .20f)
-                game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity, targetPosition, false, false, false, 0.f);
+                game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity, targetPosition, true, false, false, 0.f);
             game::STREAMING::REQUEST_COLLISION_AT_COORD(targetPosition);
             if (!game::ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(actor.entity)) return;
+            if (serverAmbient && !game::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(actor.entity,true,0,false)) return;
             game::ENTITY::FREEZE_ENTITY_POSITION(actor.entity, true);
         }
         actor.trafficAnimated = false;
         actor.trafficSampleAt = 0;
         actor.trafficSpeed = actor.trafficSteer = 0.f;
-        game::ENTITY::SET_ENTITY_COLLISION(actor.entity, managed, managed, false);
+        game::ENTITY::SET_ENTITY_COLLISION(actor.entity, managed || serverAmbient, managed || serverAmbient, false);
         if (canShowPeer) game::ENTITY::SET_ENTITY_VISIBLE(actor.entity, true);
         actor.grounded = true;
+    }
+    if (serverAmbient) {
+        updateServerTraffic(actor,bridge);
+        return;
     }
     const bool previouslyDriving = actor.localDriving;
     if (managed && updateVehicleSeats(actor, bridge, now)) {
@@ -1702,7 +1828,7 @@ void RemotePlayers::updateTraffic(Actor& actor, LocalBridge& bridge) {
             target.y = current.y + (target.y - current.y) * .5f;
             target.z = current.z + (target.z - current.z) * .5f;
         }
-        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity, target, false, false, false, 0.f);
+        game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity, target, true, false, false, 0.f);
     }
     if (animate) {
         const auto heading=game::ENTITY::GET_ENTITY_HEADING(actor.entity);
@@ -1731,7 +1857,7 @@ void RemotePlayers::updateRider(Actor& actor) {
             !game::PED::IS_PED_IN_ANY_VEHICLE(actor.entity,false,false,false)) {
             const auto target = coordinates(car->target);
             if (distance(game::ENTITY::GET_ENTITY_COORDS(actor.entity,true),target) > 2.f) {
-                game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity,target,false,false,false,0.f);
+                game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(actor.entity,target,true,false,false,0.f);
             }
         }
         return;
@@ -1764,13 +1890,21 @@ void RemotePlayers::updateRider(Actor& actor) {
 
 bool RemotePlayers::finishCreation(Actor& actor) {
     const auto* api = shvi::api();
+    const auto now = GetTickCount64();
     const auto result = resultOf(actor.task);
     if (valid(result) && !same(local, result) &&
         (actor.vehicle() ? game::ENTITY::IS_ENTITY_A_VEHICLE(result) : game::ENTITY::IS_ENTITY_A_PED(result))) {
         if (online::owner_tick() != SHVI_OK) return false;
         actor.entity = result;
-    } else if (GetTickCount64() < actor.retryAt) {
+        actor.creationAttempts = 0;
+    } else if (failedAtOnce(actor.task)) {
+        ++actor.creationAttempts;
+        actor.retryAt = now + 100;
+    } else if (now < actor.retryAt) {
         return false;
+    } else {
+        ++actor.creationAttempts;
+        actor.retryAt = now + 100;
     }
     api->script_object_unpin(actor.pin);
     actor.pin = actor.task = 0;
@@ -1939,7 +2073,7 @@ shvi_entity_ref RemotePlayers::updateVehiclePreview(std::uint64_t model, std::ui
         return entity;
     }
     if (!game::ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(entity)) return entity;
-    if (water) game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(entity, spawn, false, false, false, 0.f);
+    if (water) game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(entity, spawn, true, false, false, 0.f);
     else if (!game::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY(entity, true, 0, false)) return entity;
     game::ENTITY::SET_ENTITY_COLLISION(entity, true, true, false);
     game::ENTITY::FREEZE_ENTITY_POSITION(entity, false);
@@ -2074,7 +2208,7 @@ const char* RemotePlayers::updateGroundSpawns(LocalBridge& bridge) {
     const auto now = GetTickCount64();
     const char* status = updateGroundSpawn(helicopter, now);
     if (nextHelicopter.present && !helicopter.task && !helicopter.entity.lo && !helicopter.entity.hi) {
-        helicopter = nextHelicopter;
+        helicopter = std::move(nextHelicopter);
         helicopter.spawnDeadline = now + 10000;
         nextHelicopter = {};
     }
@@ -2215,6 +2349,11 @@ void RemotePlayers::drawNames(bool voiceEnabled) {
 
 void RemotePlayers::remove(Actor& actor) {
     const auto* api = shvi::api();
+    if (actor.trafficDriver) {
+        remove(*actor.trafficDriver);
+        if (actor.trafficDriver->pin || valid(actor.trafficDriver->entity)) return;
+        actor.trafficDriver.reset();
+    }
     if (actor.givePin) {
         if (online::owner_tick() != SHVI_OK) return;
         api->script_object_unpin(actor.givePin);

@@ -230,7 +230,7 @@ void WorldObjects::updateReplicas(const std::vector<PropReplica>& rows, game::Ve
             }
             const auto dest = target(*row);
             if (meters(dest,game::ENTITY::GET_ENTITY_COORDS(it->entity,true)) > .07f)
-                game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(it->entity,dest,false,false,false,0.f);
+                game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(it->entity,dest,true,false,false,0.f);
             game::ENTITY::SET_ENTITY_HEADING(it->entity,row->pose.heading*degree);
         } else if (!it->task && now >= it->retryAt) { it = replicas.erase(it); continue; }
         ++it;
@@ -324,7 +324,7 @@ void WorldObjects::update(LocalBridge& bridge, shvi_entity_ref player, game::Vec
             const auto& p = sample->pose;
             const game::Vec3 target{origin.x+p.x, origin.y+p.y, origin.z+p.z, 0.f};
             if (meters(here,target) <= 90.f) {
-                if (meters(at,target) > .10f) game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(ref,target,false,false,false,0.f);
+                if (meters(at,target) > .10f) game::ENTITY::SET_ENTITY_COORDS_NO_OFFSET(ref,target,true,false,false,0.f);
                 if (std::abs(std::remainder(p.heading-pose.heading,360.f)) > 2.f) game::ENTITY::SET_ENTITY_HEADING(ref,p.heading*degree);
             }
         }

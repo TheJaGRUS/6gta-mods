@@ -34,6 +34,8 @@ inline std::string objectOwnerName(std::string_view owner, const SessionEvents& 
 class WorldIdOverlay {
 public:
     WorldIdOverlay() {
+        wchar_t headless[2]{};
+        if (GetEnvironmentVariableW(L"LARP_HEADLESS",headless,2) == 1 && headless[0] == L'1') return;
         const auto* api = shvi::api();
         if (!SHVI_API_HAS(api, world_get_all) || !api->world_get_all) return;
         for (const char* name : {"DOES_ENTITY_EXIST", "GET_ENTITY_COORDS", "IS_ENTITY_VISIBLE",

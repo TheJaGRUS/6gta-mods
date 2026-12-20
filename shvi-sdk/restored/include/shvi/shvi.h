@@ -205,7 +205,7 @@ SHVI_INLINE uint64_t shvi_p2u(const void* ptr)
 
 #define SHVI_ENGINE_HASH_TAG 0x5649000000000000ULL
 
-SHVI_INLINE uint64_t shvi_engine_hash(const char* text)
+constexpr uint64_t shvi_engine_hash(const char* text)
 {
     uint32_t hash = 0;
     int quoted = 0;

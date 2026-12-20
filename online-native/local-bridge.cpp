@@ -390,6 +390,7 @@ bool LocalBridge::openFromEnvironment(bool directWorld) {
     const auto portText = variable("SIXGTA_BRIDGE_PORT");
     const auto token = variable("SIXGTA_BRIDGE_TOKEN");
     worldPresence = variable("SIXGTA_BRIDGE_WORLD_PRESENCE") == "1";
+    serverAuthoritative = worldPresence;
     crowdEnabled = worldPresence && variable("SIXGTA_BRIDGE_CROWD") == "1";
     mapEnabled = worldPresence && variable("SIXGTA_BRIDGE_PLAYER_MAP") == "1";
     playerStreamEnabled = worldPresence && variable("SIXGTA_BRIDGE_PLAYER_STREAM") == "1";
@@ -588,6 +589,14 @@ bool LocalBridge::readSnapshot(Snapshot& snapshot, WorldState* world, SessionEve
         } else if (take(line, "[\"backgroundMode\",")) {
             std::uint64_t mode{};
             if (integer(line, mode) && line == "]" && mode <= 3) backgroundMode = mode;
+        } else if (take(line, "[\"skin\",")) {
+            Appearance request{};
+            if (appearanceFields(line,request) && line == "]") {
+                skinRequest = request;
+                skinRequestPending = true;
+            }
+        } else if (line == "[\"serverWorld\",true]" || line == "[\"serverWorld\",false]") {
+            serverAuthoritative = line == "[\"serverWorld\",true]";
         } else if (end <= maxFrame && readAmbientCells(line, ambientCells)) {
             ambientCellsUntil = GetTickCount64() + 2500;
         } else if (session && readSessionEvent(line, *session)) {

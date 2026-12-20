@@ -159,6 +159,7 @@ public:
     bool pedSeed(Appearance look, const Pose& pose);
     bool pedPose(const std::string& id, bool dead, const Pose& pose);
     bool pedStreamActive() const;
+    bool serverWorld() const { return serverAuthoritative; }
     bool backgroundPedsDisabled() const { return (backgroundMode & 1u) != 0; }
     float sharedPedRadius() const { return sharedPeds; }
     float streamedPedRadius() const { return streamedPeds; }
@@ -180,6 +181,12 @@ public:
     bool sendBot(std::size_t slot, const Appearance& appearance, const Pose& pose);
     bool removeBots();
     bool setWorld(unsigned setting, unsigned value);
+    bool consumeSkinRequest(Appearance& appearance) {
+        if (!skinRequestPending) return false;
+        appearance = skinRequest;
+        skinRequestPending = false;
+        return true;
+    }
 
 private:
     bool enqueue(const std::string& line);
@@ -210,6 +217,9 @@ private:
     std::uint64_t replicaPropsUntil{};
     std::vector<AmbientCell> ambientCells;
     std::uint64_t ambientCellsUntil{}, pedStreamUntil{};
+    bool serverAuthoritative{};
+    Appearance skinRequest{};
+    bool skinRequestPending{};
     std::uint64_t backgroundMode{};
     float sharedPeds{250.f}, streamedPeds{275.f};
 };
