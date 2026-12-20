@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cwchar>
 #include "owner-tick.hpp"
+#include "build-profile.hpp"
 #define NOMINMAX
 #include <windows.h>
 #include <d3d12.h>
@@ -277,12 +278,7 @@ private:
 
 // This build reads a float override before blending the snow depth of the active weather types.
 std::uintptr_t findSnowOverride() {
-    constexpr std::uint32_t build = 1794606036;
-    constexpr std::uintptr_t reader = 0x01F6D020;
-    constexpr std::uintptr_t snow = 0x0AB46408;
-    constexpr std::array<unsigned char, 12> signature{0x48, 0x83, 0xEC, 0x28, 0xC5, 0xFA,
-                                                      0x10, 0x05, 0xDC, 0x93, 0xBD, 0x08};
-    if (shvi::api()->game_build() != build) return 0;
+    if (shvi::api()->game_build() != online::build_profile::game) return 0;
     const auto process = GetCurrentProcess();
     const auto validate = [&](std::uintptr_t base) {
         IMAGE_DOS_HEADER dos{};
@@ -292,12 +288,12 @@ std::uintptr_t findSnowOverride() {
         if (!ReadProcessMemory(process, reinterpret_cast<void*>(base), &dos, sizeof dos, nullptr) ||
             dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < sizeof dos || dos.e_lfanew > 0x1000 ||
             !ReadProcessMemory(process, reinterpret_cast<void*>(base + dos.e_lfanew), &pe, sizeof pe, nullptr) ||
-            pe.Signature != IMAGE_NT_SIGNATURE || pe.FileHeader.TimeDateStamp != build ||
+            pe.Signature != IMAGE_NT_SIGNATURE || pe.FileHeader.TimeDateStamp != online::build_profile::game ||
             pe.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
-            pe.OptionalHeader.SizeOfImage < snow + sizeof(float) ||
-            !ReadProcessMemory(process, reinterpret_cast<void*>(base + reader), code.data(), code.size(), nullptr) ||
-            code != signature) return false;
-        if (!VirtualQuery(reinterpret_cast<void*>(base + snow), &memory, sizeof memory) ||
+            pe.OptionalHeader.SizeOfImage < online::build_profile::snowValue + sizeof(float) ||
+            !ReadProcessMemory(process, reinterpret_cast<void*>(base + online::build_profile::snowReader), code.data(), code.size(), nullptr) ||
+            code != online::build_profile::snowSignature) return false;
+        if (!VirtualQuery(reinterpret_cast<void*>(base + online::build_profile::snowValue), &memory, sizeof memory) ||
             memory.State != MEM_COMMIT || memory.AllocationBase != reinterpret_cast<void*>(base) ||
             (memory.Protect & (PAGE_GUARD | PAGE_NOACCESS))) return false;
         const auto protection = memory.Protect & 0xFF;
@@ -308,7 +304,7 @@ std::uintptr_t findSnowOverride() {
     std::uintptr_t previous{};
     for (std::uintptr_t cursor = 0x10000; VirtualQuery(reinterpret_cast<void*>(cursor), &region, sizeof region);) {
         const auto base = reinterpret_cast<std::uintptr_t>(region.AllocationBase);
-        if (base && base != previous && validate(base)) return base + snow;
+        if (base && base != previous && validate(base)) return base + online::build_profile::snowValue;
         previous = base;
         const auto next = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
         if (next <= cursor) break;
@@ -773,7 +769,7 @@ public:
 
     static bool skinsSupported() {
         const auto* api = shvi::api();
-        if (api->game_build() != 1794606036 || false) return false;
+        if (api->game_build() != online::build_profile::game || false) return false;
         if (!controlTransferNative()) return false;
         for (const char* native : {"GET_ENTITY_MODEL", "IS_MODEL_A_PED",
              "IS_PED_IN_ANY_VEHICLE", "SET_ENTITY_VISIBLE", "SET_ENTITY_COLLISION",
@@ -862,7 +858,7 @@ public:
 
     bool supported() const {
         const auto* api = shvi::api();
-        if ((original != jason && original != lucia) || api->game_build() != 1794606036 ||
+        if ((original != jason && original != lucia) || api->game_build() != online::build_profile::game ||
             false || !api->script_function_call ||
             !api->script_object_pin || !api->script_object_unpin) return false;
         if (!api->native_exists(shvi_engine_hash("VI_SWITCH_PLAYER_CHARACTER_ASYNC")) &&
@@ -1869,6 +1865,13 @@ extern "C" SHVI_PLUGIN_EXPORT int shvi_plugin_load(const shvi_api* api) {
     const bool directWorld = enabled(L"SIXGTA_ONLINE_WORLD_TEST");
     if (!enabled(L"SIXGTA_ONLINE_SCENE_TEST") && !directWorld) return SHVI_E_BLOCKED;
     if (!shvi_api_compatible(api) || !SHVI_API_HAS(api, native_exists) || !api->native_exists) return SHVI_E_ABI_MISMATCH;
+    if (!online::build_profile::supports(api->game_build())) {
+        char diagnostic[128]{};
+        std::snprintf(diagnostic, sizeof(diagnostic),
+            "6GTA online: unsupported game build %u; required %u", api->game_build(), online::build_profile::game);
+        api->log(diagnostic);
+        return SHVI_E_UNSUPPORTED;
+    }
     shvi::api() = api;
     if (directWorld && enabled(L"SIXGTA_ONLINE_VISIBLE_PREVIEW")) {
         return api->script_register(SHVI_THIS_MODULE, stageCharacter, nullptr);

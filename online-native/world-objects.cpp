@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include "owner-tick.hpp"
+#include "build-profile.hpp"
 
 namespace online {
 namespace {
@@ -61,7 +62,7 @@ WorldObjects::WorldObjects(bool enabled) {
     supported = true;
     wchar_t setting[2]{};
     canCreate = GetEnvironmentVariableW(L"SIXGTA_BRIDGE_PROP_REPLICAS",setting,2) == 1 && setting[0] == L'1' &&
-        api->game_build() == 1794606036 && true &&
+        api->game_build() == online::build_profile::game && true &&
         api->script_function_call && api->script_object_pin && api->script_object_unpin &&
         api->native_exists(shvi_engine_hash("IS_ENTITY_AN_OBJECT")) && api->native_exists(shvi_engine_hash("DELETE_OBJECT")) &&
         api->native_exists(shvi_engine_hash("SET_ENTITY_AS_MISSION_ENTITY")) && api->native_exists(shvi_engine_hash("FREEZE_ENTITY_POSITION"));
@@ -175,7 +176,7 @@ bool WorldObjects::resolve(Replica& r) {
     // The pinned Task<Object> carries its 16-byte object reference at +0x28 in build 1794606036.
     shvi_entity_ref result{};
     SIZE_T size{};
-    if (ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(r.task+0x28),&result,sizeof(result),&size) &&
+    if (ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(r.task+online::build_profile::entityTaskResult),&result,sizeof(result),&size) &&
         size == sizeof(result) && exists(result) && game::ENTITY::IS_ENTITY_AN_OBJECT(result) && objectModel(result) == r.model) {
         r.address = api->entity_ptr(&result);
         if (!r.address) return false;

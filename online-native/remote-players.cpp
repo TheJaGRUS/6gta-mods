@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include "owner-tick.hpp"
+#include "build-profile.hpp"
 
 #include "remote-players.hpp"
 #include "player-outfit.hpp"
@@ -21,7 +22,6 @@
 namespace online {
 namespace {
 namespace game = shvi::nativedb;
-constexpr std::uint32_t testedBuild = 1794606036;
 constexpr std::uint32_t nativeScript = 0x48391B87;
 constexpr std::uint32_t createPed = 0x18247;
 constexpr std::uint32_t requestPedOutfit = 0x1740F;
@@ -30,7 +30,6 @@ constexpr auto releaseOutfit = shvi::sdk::EngineHash("_0x73D9CF64D8561193");
 constexpr std::uint32_t createVehicle = 0xFFFFFF01; // SHVI vehicle wrapper on the supported build.
 constexpr std::uint64_t maverick = 0x7261F9EAA39B720E;
 constexpr std::uint64_t ambientDriverModel = 0xcca00a502d233f2eULL;
-constexpr std::uintptr_t entityTaskResult = 0x28;
 constexpr float worldNameHeightAboveOrigin = 1.2f;
 
 // The overlay sizes Segoe UI Bold in units of its line height. Measure Unicode
@@ -180,7 +179,7 @@ float distance(game::Vec3 a, game::Vec3 b) {
 shvi_entity_ref resultOf(std::uint64_t task) {
     shvi_entity_ref result{};
     // The pinned Task's result layout is specific to the checked title build.
-    const auto address = reinterpret_cast<const void*>(task + entityTaskResult);
+    const auto address = reinterpret_cast<const void*>(task + online::build_profile::entityTaskResult);
     if (!ReadProcessMemory(GetCurrentProcess(), address, &result, sizeof(result), nullptr)) return {};
     return result;
 }
@@ -195,7 +194,7 @@ bool failedAtOnce(std::uint64_t task) {
 
 bool RemotePlayers::supported() {
     const auto* api = shvi::api();
-    if (api->game_build() != testedBuild ||
+    if (api->game_build() != online::build_profile::game ||
          !api->script_object_unpin ||
         !api->script_object_pin || !api->script_function_call) return false;
     for (const char* native : {
@@ -210,7 +209,7 @@ bool RemotePlayers::supported() {
 
 bool RemotePlayers::outfitsSupported() {
     const auto* api = shvi::api();
-    return api->game_build() == testedBuild && true && api->native_exists(equipOutfit) && api->native_exists(releaseOutfit);
+    return api->game_build() == online::build_profile::game && true && api->native_exists(equipOutfit) && api->native_exists(releaseOutfit);
 }
 
 bool RemotePlayers::groundSpawnsSupported() {
@@ -237,7 +236,7 @@ bool RemotePlayers::helicopterSupported() {
 
 bool RemotePlayers::vehicleCatalogSupported() {
     const auto* api = shvi::api();
-    if (api->game_build() != testedBuild || !groundSpawnsSupported() || !helicopterSupported()) return false;
+    if (api->game_build() != online::build_profile::game || !groundSpawnsSupported() || !helicopterSupported()) return false;
     for (const char* native : {"IS_MODEL_A_VEHICLE", "SET_ENTITY_COLLISION", "FREEZE_ENTITY_POSITION",
                                "SET_ENTITY_COORDS_NO_OFFSET", "GET_WATER_HEIGHT_NO_WAVES", "IS_POSITION_OCCUPIED"}) {
         if (!api->native_exists(shvi_engine_hash(native))) return false;
@@ -292,7 +291,7 @@ RemotePlayers::RemotePlayers(shvi_entity_ref player, game::Vec3 anchor)
         has("TASK_FORCE_MOTION_STATE") && has("IS_PED_IN_ANY_VEHICLE");
     const bool extended = GetEnvironmentVariableW(L"SIXGTA_BRIDGE_OBSERVED_APPEARANCE", traffic, 2) == 1 && traffic[0] == L'1';
     const bool weapons = GetEnvironmentVariableW(L"SIXGTA_BRIDGE_HELD_ITEM", traffic, 2) == 1 && traffic[0] == L'1';
-    heldItemsSupported = weapons && api->game_build() == testedBuild && true && true && api->script_object_pin && api->script_object_unpin &&
+    heldItemsSupported = weapons && api->game_build() == online::build_profile::game && true && true && api->script_object_pin && api->script_object_unpin &&
         has("GET_CURRENT_PED_WEAPON") && has("SET_CURRENT_PED_WEAPON") && has("IS_PED_ARMED") &&
         has("IS_PED_A_PLAYER") && has("_GET_DEFAULT_UNARMED_WEAPON_HASH") && has("_IS_PED_CURRENT_WEAPON_HOLSTERED") &&
         has("HAS_PED_GOT_WEAPON") && has("IS_WEAPON_VALID") && has("VI_GIVE_ITEM_TO_PED_ASYNC");
@@ -1936,7 +1935,7 @@ RemotePlayers::OutfitResult RemotePlayers::updateOutfit(Actor& actor, bool apply
     std::array<std::uint32_t, 3> handle{};
     SIZE_T read{};
     // The title awaits Task<Outfit> and reads its 12-byte result at offset 0x10.
-    const auto address = reinterpret_cast<const void*>(actor.outfitTask + 0x10);
+    const auto address = reinterpret_cast<const void*>(actor.outfitTask + online::build_profile::outfitTaskResult);
     const bool loaded = complete && ReadProcessMemory(GetCurrentProcess(), address, handle.data(),
         sizeof(handle), &read) && read == sizeof(handle) && handle[0];
     bool equipped = false;
