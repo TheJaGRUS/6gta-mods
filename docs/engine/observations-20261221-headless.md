@@ -35,3 +35,24 @@ Conclusion for these entry points: returning `SHVI_OK` from native_call is not e
 `SET_GAME_PAUSED(true)` returned `0`. The immediately following console requests received HTTP 503 (`native call timed out`): the same mod script fiber stopped servicing the console, so `SET_GAME_PAUSED(false)` could not be issued from that fiber and no timer/state readback was obtained. A pause recipe therefore needs an independent thread/controller for unpausing and a separate measured run; this experiment only establishes the self-pause hazard.
 
 Raw request/response logs from this run were kept outside the repository in `.work/6gta/live-baseline.tsv`, `live-ability-activate.tsv`, `live-ability-disable-charge.tsv`, and `live-pause.tsv`.
+
+## Death and resurrection — confirmed in a second headless session
+
+All calls below used the current `PLAYER_PED_ID()` and returned native_call status `0`.
+
+| Step | Observation |
+|---|---|
+| Before | `IS_ENTITY_DEAD(player)=0`, `IS_PLAYER_DEAD(GET_PLAYER_INDEX())=0`, `GET_ENTITY_HEALTH(player)=180` (`0xB4`). |
+| `SET_ENTITY_HEALTH(player, 0, 0, true, true)` | `IS_ENTITY_DEAD(player)=1`, `IS_PLAYER_DEAD(0)=1`, `GET_ENTITY_HEALTH(player)=0`. |
+| `RESURRECT_PED(player)` | After about 800 ms: `IS_ENTITY_DEAD(player)=0`, health `180` (`0xB4`), and `GET_ENTITY_COORDS(player,true)` returned `[-2692.33643, -4732.32324, 3.00577426]`. |
+
+The entity reference passed to `RESURRECT_PED` was resolved again through `PLAYER_PED_ID()` by the console, so this verifies successful resurrection with the current player ped; it does not answer whether the handle is replaced without such a lookup. The later console readback was unavailable only because the fixed 240-second session ended normally.
+
+Raw request/response evidence: `.work/6gta/live-death-resurrect.tsv`.
+
+## Money bindings — partial live evidence
+
+- `SET_PED_MONEY(player, 100)` returned status `0`; `GET_PED_MONEY(player)` subsequently returned `100` (`0x64`). This confirms the ped loot/carried-cash field only, not the account wallet.
+- `VI_CASH`, `VI_ITEM_COUNT` and the other SHVI wallet bindings answered `{"ok":false,"error":"native is not registered"}` in this runtime. Therefore this experiment does not verify the in-game wallet/bank recipe.
+
+Raw request/response evidence: `.work/6gta/live-money-baseline.tsv`.
