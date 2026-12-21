@@ -86,3 +86,23 @@ Raw request/response evidence: `.work/6gta/live-abilities-types-baseline.tsv`, `
 ## Character identity baseline
 
 In the third session `VI_GET_PLAYER_CHARACTER_HASH(0)` returned `0x072B3FF4`; `VI_GET_SECONDARY_PLAYER_PED()` returned the second two-cell entity reference `0x1296A013B20E52A3, 0x200066B28FC8B` while the active `PLAYER_PED_ID()` was `0x1296A013B20E52A3, 0x200036B28FC8A`. `IS_PLAYER_SWITCH_IN_PROGRESS()` was `0`. No protagonist switch was issued or confirmed in this session.
+
+## Protagonist switch Jason → Lucia — confirmed
+
+A test-only `6gta-switch-probe.asi` (SHA-256 `FE5394C0DF1F6D3344638F54D433B90A41FF06558569C5AAB686C50C901C3162`) used the SHVI script-fiber API with the same native-script call as the existing `AvatarSwitch`:
+
+```
+args = [0xD058819F, 0, 0, 1, 0]             // target Lucia
+script_function_call(0x48391B87, 0x29143, args, 5, &task, 1)
+```
+
+Observed in a live headless session:
+
+| Point | `script_function_call` | task handle | `script_task_is_completed` | `IS_PLAYER_SWITCH_IN_PROGRESS` | `VI_GET_PLAYER_CHARACTER_HASH(0)` | `PLAYER_PED_ID()` |
+|---|---|---|---|---|---|---|
+| Before | — | — | — | — | `0x072B3FF4` | `EE3AC33726B3C2A3:200036B28FF0D` |
+| First poll, 359 ms after request | `0` | `39459855424` | return `0`, done `1` | `0` | `0xD058819F` | `EE3AC33726B3C2A3:200066B28FF0E` |
+
+The low cell stayed the same while the high cell changed; the game returned its new `PLAYER_PED_ID()` and the protagonist hash became Lucia. One poll with `script_wait(250)` was enough. This confirms the switch request, task completion and resulting character/ped change. It does not confirm returning the new ped to a previous coordinates area or synchronizing the new appearance to remote players; those are separate steps in the full `AvatarSwitch::update` path.
+
+Raw evidence: `.work/6gta/live-switch-lucia.json`, `.work/6gta/live-switch-lucia.log`.
