@@ -56,3 +56,25 @@ Raw request/response evidence: `.work/6gta/live-death-resurrect.tsv`.
 - `VI_CASH`, `VI_ITEM_COUNT` and the other SHVI wallet bindings answered `{"ok":false,"error":"native is not registered"}` in this runtime. Therefore this experiment does not verify the in-game wallet/bank recipe.
 
 Raw request/response evidence: `.work/6gta/live-money-baseline.tsv`.
+
+## Special abilities, both ability slots — confirmed in a third headless session
+
+The active character was read with `VI_GET_PLAYER_CHARACTER_HASH(GET_PLAYER_INDEX())` as `0x072B3FF4`; `PLAYER_PED_ID()` returned the two-cell reference `0x1296A013B20E52A3, 0x200036B28FC8A`, and `GET_ENTITY_MODEL` returned `0xFBF1DAE41545B75D`.
+
+| Slot | Baseline |
+|---|---|
+| type `0` | `IS_SPECIAL_ABILITY_ENABLED=1`, `IS_SPECIAL_ABILITY_ACTIVE=0`, `VI_GET_PLAYER_SPECIAL_ABILITY_AMOUNT=20.0` |
+| type `1` | `IS_SPECIAL_ABILITY_ENABLED=1`, `IS_SPECIAL_ABILITY_ACTIVE=0`, `VI_GET_PLAYER_SPECIAL_ABILITY_AMOUNT=0.0` |
+
+Verified positive transitions, with every native call returning status `0`:
+
+1. `_SPECIAL_ABILITY_SET_ACTIVATE(player, 1)` → after 500 ms `IS_SPECIAL_ABILITY_ACTIVE(player,1)=1`; type `0` remained inactive. The effect was reproduced a second time after deactivation.
+2. `_SPECIAL_ABILITY_SET_DISABLED(player, 1, true)` → after 400 ms `IS_SPECIAL_ABILITY_ACTIVE(player,1)=0`. `IS_SPECIAL_ABILITY_ENABLED(player,1)` still returned `1`, so the enabled getter did not mirror the active state.
+3. `_SPECIAL_ABILITY_SET_DISABLED(player, 1, false)` after re-activation left active `0`; it did not by itself reactivate the ability.
+4. On type `0`, `VI_RESET_PLAYER_SPECIAL_ABILITY(player,0)` changed `VI_GET_PLAYER_SPECIAL_ABILITY_AMOUNT` from `20.0` to `10.0`. Calling `VI_FILL_PLAYER_SPECIAL_ABILITY_PART(player,0,0)` before the reset left `20.0`, and after the reset left `10.0`. `VI_RESET_PLAYER_SPECIAL_ABILITY(player,1)` left the type-1 amount at `0.0`.
+
+Negative controls on type `0`: `_SPECIAL_ABILITY_SET_ACTIVATE(player,0)` returned success but active stayed `0`; `IS_SPECIAL_ABILITY_ENABLED(player,0)` stayed `1`; `VI_CHARGE_SPECIAL_ABILITY(player,0,1.0,false,false)` left amount at `20.0`. The earlier same calls on type `1` with amount `0.0` also did not raise its amount, although activation succeeded.
+
+Recipe conclusion for this build: activate the working player ability slot with `_SPECIAL_ABILITY_SET_ACTIVATE(player,1)`, read state with `IS_SPECIAL_ABILITY_ACTIVE(player,1)`, and deactivate with `_SPECIAL_ABILITY_SET_DISABLED(player,1,true)`. Do not use `IS_SPECIAL_ABILITY_ENABLED` as proof of the current on/off state, and do not treat the type-0 amount as a generic 0..1 charge gauge. Whether type `1` is the current character's ability or a global second slot was not established.
+
+Raw request/response evidence: `.work/6gta/live-abilities-types-baseline.tsv`, `live-ability-type1-activate-charge.tsv`, `live-ability-type1-disable-toggle.tsv`, `live-ability-fill-reset.tsv`, `live-ability-fill-after-reset.tsv`.
