@@ -6,5 +6,6 @@
 - Context: own script tick; `owner_tick` must be valid on the current resumed thread.
 - Preconditions: live entity, requested collision loaded, finite target and no conflicting pending entity update. Freeze/unfreeze and stream-focus cleanup belong to the same script iteration.
 - Verified behavior: corrected packing and per-iteration `OwnerTickScope` completed repeated headless spawns without `spawn incomplete` or native fault.
-- Remaining evidence: the Ghidra handler must confirm early-exit conditions; rendered-client spawn acceptance is separate.
-- Evidence: `native-abi.test.cpp`, `owner-tick.test.cpp`, 10/10 headless runs and commit `86f3c1f`.
+- No-op conditions from the handler: non-finite/out-of-range X or Y, a null entity reference, an unresolved entity, or an entity type other than ped, vehicle and object returns without moving it. Some attachment cleanup paths also return early when the attached-parent chain is absent.
+- Evidence: `native-abi.test.cpp`, `owner-tick.test.cpp`, 10/10 headless runs and commit `86f3c1f`; Ghidra `natives/SET_ENTITY_COORDS_NO_OFFSET.c`, `natives/impl/SET_ENTITY_COORDS_NO_OFFSET_IMPL.c` and `natives/impl/SET_ENTITY_COORDS_NO_OFFSET_CORE.c` in `6gta-engine-re`.
+- Rendered acceptance remains open: VODKA intermittently exits before the spawn path, so a 10/10 rendered run has not been achieved.

@@ -19,6 +19,7 @@ Set `SHVI_NATIVE_TRACE=1` to collect the native ring. New SEH faults dump recent
 
 ## Entries
 
+- [Full native catalog](CATALOG.md)
 - [PLAYER_PED_ID](PLAYER_PED_ID.md)
 - [GET_ENTITY_COORDS](GET_ENTITY_COORDS.md)
 - [SET_ENTITY_COORDS_NO_OFFSET](SET_ENTITY_COORDS_NO_OFFSET.md)

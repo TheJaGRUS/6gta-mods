@@ -1,11 +1,11 @@
 # Текущее состояние
 
 - Дата записи: 21.12.2026.
-- Репозиторий: `TheJaGRUS/6gta-mods`, ветка `main`.
-- Версия: `0.1.0` (package.json), исходники ABI ScriptHook VI.
-- Последний коммит на момент записи: `e738bc6` — `feat: add optional hook loader diagnostics`.
-- Текущая задача: `task-fm-ci` — CI, `AGENTS.md` и `docs/CURRENT.md` во всех репозиториях.
-- Изменяемые файлы: `.github/workflows/ci.yml`, `README.md`, `AGENTS.md`, `docs/CURRENT.md`, `package.json`, `tools/test-online-native.ps1`, `online-native/tests/player-map.test.cpp`, `online-native/tests/wanted-protection.test.cpp`, `online-native/dev-console.hpp`.
-- Проверки: `tools/test-online-native.ps1` — 15/15 нативных тестов проходят через MSVC Build Tools; в CI — windows-latest, Node 24.
-- Блокеры: полная сборка ASI требует внешнего SDK ScriptHook VI и каталогов `character-presets.json`, `npc-taxonomy.json`, `world-settings.json`, которых нет в репозитории; защита `main` недоступна на текущем тарифе GitHub для приватного репозитория.
-- Следующее действие: проверить CI после push; затем вынести сборку ASI в общий пакет/скрипт и убрать дубль `online-native` из лаунчера (`task-fm-protocol-package`).
+- Репозиторий: `TheJaGRUS/6gta-mods`, публикация в ветку `main`.
+- Версия: `0.1.0`; `online-native` — единственный канонический исходник ASI, лаунчер использует его через submodule `f2cec66` и новее.
+- CI: `.github/workflows/ci.yml` запускает MSVC native-тесты на push в `main` и pull requests; README, AGENTS.md и docs/CURRENT.md присутствуют.
+- База движка пополнена по `6gta-engine-re` (`ded7722`): 7,663 вызова из скриптов игры, 84 натива подтверждены скриптами, 152 из 168 table-backed нативов подтверждены скриптами или целевым разбором обработчиков. Добавлены каталог и отдельные записи используемых функций.
+- Открытые вопросы: 16 случаев с неполной декомпиляцией входной сигнатуры перечислены в `6gta-engine-re/handler-report.json`; поведение каждой функции в живой игре проверяется отдельно.
+- Проверки: стандартный native runner из лаунчера — 15/15; локальный `npm test` этого репозитория запущен перед коммитом базы знаний.
+- Блокеры: полная сборка ASI требует внешнего ScriptHook VI SDK и каталогов из release-окружения; защита приватной ветки `main` недоступна на текущем тарифе GitHub.
+- Следующее действие: проверить CI после push и продолжить живые проверки оставшихся сигнатур по этапу 0.5.
