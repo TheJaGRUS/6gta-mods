@@ -11,4 +11,4 @@
 - Full ASI build requires the ScriptHook VI SDK and the `character-presets.json`, `npc-taxonomy.json`, `world-settings.json` catalogs from the site environment. Use `6gta-launcher/tools/build-online-native.ps1` or an agreed build script; a draft build is not a release.
 - Keep `docs/CURRENT.md` current: version, commit, active task, changed files, blockers and next action.
 - Do not force-push `main`, do not overwrite other agents' uncommitted changes, and do not change network, game sessions or release files on srv910 without an explicit reason and a check of consequences.
-- Branch protection for private repositories is unavailable on the current free GitHub plan; until the owner upgrades or changes visibility, use the CI result and the PR/commit review as the review gate.
+- The owner decided on 21.12.2026 not to buy GitHub Pro. Private repositories stay unprotected and private; green CI and PR/commit review are the merge gate.
