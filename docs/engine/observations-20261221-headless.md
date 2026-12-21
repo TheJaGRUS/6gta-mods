@@ -61,6 +61,25 @@ Raw request/response evidence: `.work/6gta/live-death-resurrect.tsv`.
 
 Raw request/response evidence: `.work/6gta/live-money-baseline.tsv`.
 
+### Wallet and bank — confirmed on the source-built SHVI host
+
+The runtime owner core above did not register `VI_CASH`. The source-built public SHVI core (`1BA3B668…`) logs `gta6: Z-ROX money sites: all 8 bound (VI_ITEM_COUNT, VI_CASH, VI_GIVE_ITEM, VI_SET_BANK, VI_WALLET_LIMIT)`. A live headless session on that core with the original shim ASI returned:
+
+| Call | Observed result |
+|---|---|
+| `VI_CASH(0)` | `0x4E20` = `20000` cash on hand |
+| `VI_CASH(1)` | `0x1E8480` = `2,000,000` bank balance |
+| `VI_ITEM_COUNT(0x7C407083)` | `0x4E20` = `20000` units of `CURRENCY_CASH` |
+| `VI_WALLET_LIMIT(0xFFFFFFFFFFFFFFFF)` | `0` = normal `$20,000` limit; the HTTP argument parser does not accept `-1`, so the same `int32` bit pattern was passed as `uint64` |
+| `VI_SET_BANK(2000100, true)` | returned `0x1E84E4` = `2000100`; following `VI_CASH(1)` also returned `2000100` |
+| `VI_SET_BANK(2000000, true)` | returned `0x1E8480`; following `VI_CASH(1)` returned `0x1E8480`, restoring the original bank balance |
+| `VI_WALLET_LIMIT(1)` then readback with the all-ones argument | setter and readback both returned `1` |
+| `VI_WALLET_LIMIT(0)` then readback with the all-ones argument | setter and readback both returned `0`; final cash was still `0x4E20` and bank `0x1E8480` |
+
+Verified recipe on the source-built host: bank read/write uses `VI_CASH(1)` and `VI_SET_BANK(dollars, true)`; the live balance round-tripped from `2000000` to `2000100` and back. The wallet-limit toggle round-tripped `0 → 1 → 0` and was restored. `VI_GIVE_ITEM` was bound but was not called because adding wallet cash is not reversible with the bound calls; it remains unverified. The shared runtime owner core was restored after this experiment.
+
+Raw evidence: `.work/6gta/live-money-public-core-baseline.tsv`, `.work/6gta/live-money-public-core-setbank.tsv`, `.work/6gta/live-money-wallet-limit.tsv`.
+
 ## Special abilities, both ability slots — confirmed in a third headless session
 
 The active character was read with `VI_GET_PLAYER_CHARACTER_HASH(GET_PLAYER_INDEX())` as `0x072B3FF4`; `PLAYER_PED_ID()` returned the two-cell reference `0x1296A013B20E52A3, 0x200036B28FC8A`, and `GET_ENTITY_MODEL` returned `0xFBF1DAE41545B75D`.
