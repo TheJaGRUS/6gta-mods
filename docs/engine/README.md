@@ -26,3 +26,4 @@ Set `SHVI_NATIVE_TRACE=1` to collect the native ring. New SEH faults dump recent
 - [UI_DRAW_TEXT](UI_DRAW_TEXT.md)
 - [Spawn recipe](recipes/spawn.md)
 - [Native fault recipe](recipes/native-fault.md)
+- [Live headless observations, 21.12.2026](observations-20261221-headless.md)
