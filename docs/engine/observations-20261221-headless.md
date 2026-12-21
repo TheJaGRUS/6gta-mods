@@ -34,6 +34,8 @@ Conclusion for these entry points: returning `SHVI_OK` from native_call is not e
 
 `SET_GAME_PAUSED(true)` returned `0`. The immediately following console requests received HTTP 503 (`native call timed out`): the same mod script fiber stopped servicing the console, so `SET_GAME_PAUSED(false)` could not be issued from that fiber and no timer/state readback was obtained. A pause recipe therefore needs an independent thread/controller for unpausing and a separate measured run; this experiment only establishes the self-pause hazard.
 
+The experiment was repeated in the third session. After `SET_GAME_PAUSED(true)` returned `0`, the host focused the VODKA process window and sent Escape twice with `WScript.Shell.AppActivate` + `SendKeys`. The first console readback timed out after 3 s and all later ones returned 503, so the fiber was not resumed by that input path either. Do not call `SET_GAME_PAUSED(true)` from the console fiber you intend to use for unpause or readback.
+
 Raw request/response logs from this run were kept outside the repository in `.work/6gta/live-baseline.tsv`, `live-ability-activate.tsv`, `live-ability-disable-charge.tsv`, and `live-pause.tsv`.
 
 ## Death and resurrection — confirmed in a second headless session
@@ -78,3 +80,7 @@ Negative controls on type `0`: `_SPECIAL_ABILITY_SET_ACTIVATE(player,0)` returne
 Recipe conclusion for this build: activate the working player ability slot with `_SPECIAL_ABILITY_SET_ACTIVATE(player,1)`, read state with `IS_SPECIAL_ABILITY_ACTIVE(player,1)`, and deactivate with `_SPECIAL_ABILITY_SET_DISABLED(player,1,true)`. Do not use `IS_SPECIAL_ABILITY_ENABLED` as proof of the current on/off state, and do not treat the type-0 amount as a generic 0..1 charge gauge. Whether type `1` is the current character's ability or a global second slot was not established.
 
 Raw request/response evidence: `.work/6gta/live-abilities-types-baseline.tsv`, `live-ability-type1-activate-charge.tsv`, `live-ability-type1-disable-toggle.tsv`, `live-ability-fill-reset.tsv`, `live-ability-fill-after-reset.tsv`.
+
+## Character identity baseline
+
+In the third session `VI_GET_PLAYER_CHARACTER_HASH(0)` returned `0x072B3FF4`; `VI_GET_SECONDARY_PLAYER_PED()` returned the second two-cell entity reference `0x1296A013B20E52A3, 0x200066B28FC8B` while the active `PLAYER_PED_ID()` was `0x1296A013B20E52A3, 0x200036B28FC8A`. `IS_PLAYER_SWITCH_IN_PROGRESS()` was `0`. No protagonist switch was issued or confirmed in this session.
